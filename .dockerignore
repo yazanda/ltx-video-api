@@ -1,0 +1,5 @@
+**
+!service/
+!service/**
+!workflow/
+!workflow/ltx2_5_i2v.json

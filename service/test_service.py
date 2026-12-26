@@ -1,0 +1,72 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+os.environ.setdefault("MINIO_ROOT_USER", "test")
+os.environ.setdefault("MINIO_ROOT_PASSWORD", "test")
+os.environ.setdefault("WORKFLOW_PATH", str(Path(__file__).resolve().parents[1] / "workflow/ltx2_5_i2v.json"))
+
+from PIL import Image
+
+from service import app as service_app
+from service.core import build_workflow, parse_comfy_endpoint, parse_job_id, video_from_history
+
+
+class IntegrationPiecesTest(unittest.TestCase):
+    def test_log_parsing(self):
+        with patch.dict(os.environ, {
+            "HPC_JOB_ID_PATTERN": r"Submitted batch job (?P<job_id>\d+)",
+            "COMFY_HOST_PATTERN": r"@(?P<host>[A-Za-z0-9.-]+)",
+            "COMFY_PORT_PATTERN": r"-L\s+\d+:127\.0\.0\.1:(?P<port>\d+)",
+        }):
+            self.assertEqual(parse_job_id("Submitted batch job 68742"), "68742")
+            self.assertEqual(parse_comfy_endpoint(
+                "ssh -N -L 38916:127.0.0.1:38916 yazanda@192.168.200.5"
+            ), ("192.168.200.5", 38916))
+
+    def test_workflow_uses_uploaded_image_and_request_values(self):
+        with tempfile.TemporaryDirectory() as directory:
+            image_path = Path(directory) / "first.png"
+            Image.new("RGB", (576, 1024)).save(image_path)
+            workflow = build_workflow(image_path, "ltx-api/first.png", "Stand up", 123, 6, "abc")
+        self.assertEqual(workflow["395"]["inputs"]["image"], "ltx-api/first.png")
+        self.assertEqual(workflow["398:376"]["inputs"]["value"], "Stand up")
+        self.assertEqual(workflow["398:339"]["inputs"]["noise_seed"], 123)
+        self.assertEqual(workflow["398:338"]["inputs"]["noise_seed"], 123)
+        self.assertEqual(workflow["398:362"]["inputs"]["value"], 6)
+        self.assertEqual(workflow["403"]["inputs"]["aspect_ratio"], "9:16 (Portrait Widescreen)")
+        self.assertNotIn("audio", workflow["398:370"]["inputs"])
+        self.assertEqual(workflow["75"]["inputs"]["filename_prefix"], "ltx-api/abc")
+
+    def test_savevideo_result_in_images_bucket(self):
+        history = {"prompt-1": {"outputs": {"75": {"images": [
+            {"filename": "abc_00001_.mp4", "subfolder": "ltx-api", "type": "output"}
+        ]}}}}
+        self.assertEqual(video_from_history(history, "prompt-1")["filename"], "abc_00001_.mp4")
+
+    def test_one_retry_when_slurm_allocation_changes(self):
+        job = {"id": "job-1", "slurm_job_id": "old", "retry_count": 0, "comfy_prompt_id": "old-prompt"}
+        updated = {**job, "slurm_job_id": "new", "retry_count": 1, "comfy_prompt_id": None}
+        with patch.object(service_app, "ensure_session", return_value={"slurm_job_id": "new"}), \
+             patch.object(service_app, "update_job") as update, \
+             patch.object(service_app, "get_job", return_value=updated), \
+             patch.object(service_app, "submit_video", return_value="new-prompt"):
+            service_app.process_job(job)
+            self.assertEqual(update.call_args_list[0].kwargs["retry_count"], 1)
+            with self.assertRaisesRegex(RuntimeError, "twice"):
+                service_app.process_job({**job, "retry_count": 1})
+
+    def test_failed_startup_reports_slurm_error_without_retry(self):
+        job = {"slurm_job_id": "143750", "comfy_prompt_id": None}
+        session = {"slurm_job_id": "143750", "ready_at": None}
+        with patch.object(service_app.SSH, "slurm_final_state", return_value="FAILED"), \
+             patch.object(service_app.SSH, "tail_log", return_value="ImportError: libtorch_cpu.so failed"), \
+             patch.object(service_app, "clear_session"):
+            with self.assertRaisesRegex(RuntimeError, "libtorch_cpu"):
+                service_app.ended_session(job, session)
+
+
+if __name__ == "__main__":
+    unittest.main()
