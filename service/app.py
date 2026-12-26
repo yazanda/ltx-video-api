@@ -154,7 +154,8 @@ def ended_session(job: dict, session: dict) -> None:
     if startup_failure:
         try:
             state = SSH.slurm_final_state(job_id)
-            detail = SSH.tail_log(job_id).strip()[-650:]
+            lines = SSH.tail_log(job_id).strip().splitlines()
+            detail = lines[-1][-650:] if lines else "No Slurm log output"
         except Exception as error:
             state, detail = "UNKNOWN", str(error)
     clear_session()
