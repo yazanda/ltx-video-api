@@ -21,7 +21,7 @@ from fastapi.responses import StreamingResponse
 from PIL import Image, UnidentifiedImageError
 from psycopg.rows import dict_row
 
-from service.core import SSHComfy, build_workflow, parse_comfy_endpoint, setting, video_from_history
+from service.core import SSHComfy, SSHUnavailable, build_workflow, parse_comfy_endpoint, setting, video_from_history
 
 
 logging.basicConfig(level=logging.INFO)
@@ -169,7 +169,10 @@ def ensure_session(job: dict) -> dict:
     if not session:
         if job["slurm_job_id"] and job["retry_count"] >= 1:
             raise RuntimeError("Generation interrupted by Slurm allocation twice")
-        job_id = SSH.submit()
+        try:
+            job_id = SSH.submit()
+        except SSHUnavailable as error:
+            raise RuntimeError(f"Slurm submission outcome unknown after SSH loss: {error}") from error
         log.info("Submitted Slurm job %s", job_id)
         save_session(job_id)
         bind_allocation(job, job_id)
@@ -307,6 +310,8 @@ def worker_loop() -> None:
                     process_job(job)
                 except Pending as pending:
                     log.info("Job %s: %s", job["id"], pending)
+                except SSHUnavailable as error:
+                    log.warning("Job %s: %s; keeping it queued", job["id"], error)
                 except requests.RequestException as error:
                     log.warning("ComfyUI connection issue for %s: %s", job["id"], error)
                     if isinstance(error, requests.HTTPError) and error.response is not None and error.response.status_code < 500:

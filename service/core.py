@@ -17,6 +17,10 @@ def setting(name: str, default: str = "") -> str:
     return os.environ.get(name, default)
 
 
+class SSHUnavailable(RuntimeError):
+    """A transient SSH transport failure, not a failed remote command."""
+
+
 def parse_group(pattern: str, value: str, group: str) -> str:
     match = re.search(pattern, value)
     if not match:
@@ -84,12 +88,20 @@ class SSHComfy:
 
     def on_master(self, command: str, timeout: int = 30) -> str:
         target = f"{setting('HPC_MASTER_USER')}@{setting('HPC_MASTER_HOST')}"
-        result = subprocess.run(
-            ["ssh", *self.ssh_options(setting("HPC_SSH_KEY_PATH")), target, command],
-            capture_output=True, text=True, timeout=timeout,
-        )
+        try:
+            result = subprocess.run(
+                ["ssh", *self.ssh_options(setting("HPC_SSH_KEY_PATH")), target, command],
+                capture_output=True, text=True, timeout=timeout,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise SSHUnavailable("HPC SSH connection timed out") from error
         if result.returncode:
-            raise RuntimeError(f"HPC SSH command failed: {result.stderr.strip()[:500]}")
+            detail = result.stderr.strip()[:500]
+            if result.returncode == 255 and not any(
+                phrase in detail.lower() for phrase in ("permission denied", "host key verification failed")
+            ):
+                raise SSHUnavailable(f"HPC SSH unavailable: {detail}")
+            raise RuntimeError(f"HPC SSH command failed: {detail}")
         return result.stdout
 
     def submit(self) -> str:

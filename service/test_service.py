@@ -2,7 +2,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("MINIO_ROOT_USER", "test")
 os.environ.setdefault("MINIO_ROOT_PASSWORD", "test")
@@ -11,7 +11,7 @@ os.environ.setdefault("WORKFLOW_PATH", str(Path(__file__).resolve().parents[1] /
 from PIL import Image
 
 from service import app as service_app
-from service.core import build_workflow, parse_comfy_endpoint, parse_job_id, video_from_history
+from service.core import SSHComfy, SSHUnavailable, build_workflow, parse_comfy_endpoint, parse_job_id, video_from_history
 
 
 class IntegrationPiecesTest(unittest.TestCase):
@@ -66,6 +66,11 @@ class IntegrationPiecesTest(unittest.TestCase):
              patch.object(service_app, "clear_session"):
             with self.assertRaisesRegex(RuntimeError, "libtorch_cpu"):
                 service_app.ended_session(job, session)
+
+    def test_master_connection_drop_is_transient(self):
+        with patch("service.core.subprocess.run", return_value=Mock(returncode=255, stderr="Connection closed by host port 22")):
+            with self.assertRaises(SSHUnavailable):
+                SSHComfy().on_master("squeue -h -j 147779")
 
 
 if __name__ == "__main__":
