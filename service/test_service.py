@@ -49,7 +49,8 @@ class IntegrationPiecesTest(unittest.TestCase):
     def test_one_retry_when_slurm_allocation_changes(self):
         job = {"id": "job-1", "slurm_job_id": "old", "retry_count": 0, "comfy_prompt_id": "old-prompt"}
         updated = {**job, "slurm_job_id": "new", "retry_count": 1, "comfy_prompt_id": None}
-        with patch.object(service_app, "ensure_session", return_value={"slurm_job_id": "new"}), \
+        with patch.dict(os.environ, {"COMFY_EXTERNAL_URL": ""}), \
+             patch.object(service_app, "ensure_session", return_value={"slurm_job_id": "new"}), \
              patch.object(service_app, "update_job") as update, \
              patch.object(service_app, "get_job", return_value=updated), \
              patch.object(service_app, "submit_video", return_value="new-prompt"):
@@ -57,6 +58,17 @@ class IntegrationPiecesTest(unittest.TestCase):
             self.assertEqual(update.call_args_list[0].kwargs["retry_count"], 1)
             with self.assertRaisesRegex(RuntimeError, "twice"):
                 service_app.process_job({**job, "retry_count": 1})
+
+    def test_existing_tunnel_skips_slurm(self):
+        job = {"id": "external-test", "comfy_prompt_id": None}
+        with patch.dict(os.environ, {"COMFY_EXTERNAL_URL": "http://host.docker.internal:47776"}), \
+             patch.object(service_app, "comfy"), \
+             patch.object(service_app, "ensure_session") as ensure, \
+             patch.object(service_app, "submit_video", return_value="prompt-1"), \
+             patch.object(service_app, "update_job") as update:
+            service_app.process_job(job)
+            ensure.assert_not_called()
+            self.assertEqual(update.call_args.kwargs["status"], "running")
 
     def test_failed_startup_reports_slurm_error_without_retry(self):
         job = {"slurm_job_id": "143750", "comfy_prompt_id": None}

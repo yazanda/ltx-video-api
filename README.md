@@ -33,6 +33,8 @@ flowchart TD
 
 One ComfyUI allocation is reused for many API requests. The worker starts a new allocation only when queued work needs one and no healthy ComfyUI session is available. The current Slurm allocation lasts about eight hours; its actual end is determined from Slurm and ComfyUI health, not assumed from each API request.
 
+For a temporary manually managed tunnel, set `COMFY_EXTERNAL_URL` to its URL as seen from the API container, such as `http://host.docker.internal:47776` on Docker Desktop. In this mode the worker uses the existing ComfyUI session and does not submit a Slurm job. The tunnel must stay open until generation and output transfer finish. Clear `COMFY_EXTERNAL_URL` and restart the API to restore automatic Slurm management.
+
 ## Minimal deployment
 
 Docker Compose runs four containers:

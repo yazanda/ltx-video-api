@@ -221,7 +221,8 @@ def ensure_session(job: dict) -> dict:
 
 
 def comfy(method: str, path: str, **kwargs) -> requests.Response:
-    response = requests.request(method, f"{SSH.url}{path}", timeout=60, **kwargs)
+    base_url = setting("COMFY_EXTERNAL_URL").rstrip("/") or SSH.url
+    response = requests.request(method, f"{base_url}{path}", timeout=60, **kwargs)
     response.raise_for_status()
     return response
 
@@ -283,9 +284,12 @@ def poll_video(job: dict) -> None:
 
 
 def process_job(job: dict) -> None:
-    session = ensure_session(job)
-    session_id = session["slurm_job_id"]
-    job = bind_allocation(job, session_id)
+    if setting("COMFY_EXTERNAL_URL"):
+        comfy("GET", "/system_stats")
+    else:
+        session = ensure_session(job)
+        session_id = session["slurm_job_id"]
+        job = bind_allocation(job, session_id)
     if not job["comfy_prompt_id"]:
         prompt_id = submit_video(job)
         update_job(str(job["id"]), comfy_prompt_id=prompt_id, status="running",
@@ -317,7 +321,7 @@ def worker_loop() -> None:
                     if isinstance(error, requests.HTTPError) and error.response is not None and error.response.status_code < 500:
                         update_job(str(job["id"]), status="failed", error=f"ComfyUI rejected request: {str(error)[:500]}")
                         continue
-                    if not SSH.healthy():
+                    if not setting("COMFY_EXTERNAL_URL") and not SSH.healthy():
                         # Reconnect to the same allocation first. Slurm state decides if it expired.
                         SSH.stop_tunnel()
                 except Exception as error:
