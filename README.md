@@ -35,6 +35,8 @@ One ComfyUI allocation is reused for many API requests. The worker starts a new 
 
 For a temporary manually managed tunnel, set `COMFY_EXTERNAL_URL` to its URL as seen from the API container, such as `http://host.docker.internal:47776` on Docker Desktop. In this mode the worker uses the existing ComfyUI session and does not submit a Slurm job. The tunnel must stay open until generation and output transfer finish. Clear `COMFY_EXTERNAL_URL` and restart the API to restore automatic Slurm management.
 
+Generated videos are stored in the MinIO `ltx-videos` bucket and served by the authenticated download endpoint. The local `outputs/` directory is for copies you download to your PC; the API does not write there automatically.
+
 ## Minimal deployment
 
 Docker Compose runs four containers:

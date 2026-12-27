@@ -5,3 +5,4 @@
 .DS_Store
 ltx-batch-generator/**
 docs/**
+outputs/
