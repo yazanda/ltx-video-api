@@ -117,13 +117,31 @@ class SSHComfy:
         path = template.format(job_id=job_id)
         return self.on_master(f"cat -- {shlex.quote(path)}")
 
-    def tail_log(self, job_id: str) -> str:
+    def log_tail(self, job_id: str, lines: int = 12) -> tuple[bool, str]:
         path = setting("HPC_LOG_PATH_TEMPLATE").format(job_id=job_id)
-        return self.on_master(f"tail -n 12 -- {shlex.quote(path)}")
+        if not 1 <= lines <= 200:
+            raise ValueError("Log line count must be between 1 and 200")
+        output = self.on_master(
+            f"if test -f {shlex.quote(path)}; then printf '__LTX_LOG_EXISTS__\\n'; "
+            f"tail -n {lines} -- {shlex.quote(path)}; fi"
+        )
+        if not output.startswith("__LTX_LOG_EXISTS__\n"):
+            return False, ""
+        return True, output.partition("\n")[2]
+
+    def tail_log(self, job_id: str) -> str:
+        return self.log_tail(job_id)[1]
 
     def slurm_final_state(self, job_id: str) -> str:
         output = self.on_master(f"sacct -j {job_id} -n -P -o State | head -1")
         return output.strip().split("|")[0].upper() or "UNKNOWN"
+
+    def slurm_status(self, job_id: str) -> tuple[str, str | None]:
+        output = self.on_master(f"squeue -h -j {job_id} -o '%T|%R'").strip()
+        if output:
+            state, reason = output.split("|", 1)
+            return state, reason
+        return self.slurm_final_state(job_id), None
 
     def slurm_active(self, job_id: str) -> bool:
         return self.slurm_state(job_id) in {"RUNNING", "COMPLETING"}

@@ -55,6 +55,7 @@ All `/v1` endpoints require an API key in `Authorization: Bearer <key>`, includi
 | `POST /v1/videos` | Multipart JPEG/PNG/WebP `image` (20 MB maximum) and `prompt`, with optional `seed` and `duration_seconds` (1–20, default 6); returns HTTP 202 and a video job ID. The existing LTX 2.5 image-to-video workflow is used. |
 | `GET /v1/videos/{id}` | Returns `queued`, `starting`, `running`, `completed`, or `failed`, plus a download URL when completed or an error when failed. |
 | `GET /v1/videos/{id}/download` | Streams the completed video from MinIO; unavailable until the job is completed. |
+| `GET /v1/videos/{id}/logs?lines=100` | Returns the Slurm state, queue reason, and the last 1–200 log lines. While the job is pending, `log_available` is `false`. |
 | `GET /healthz` | Reports API health. |
 
 The API responds quickly to submission; clients poll the status endpoint. Video generation runs one request at a time on the GPU, with additional requests waiting in PostgreSQL. The download URL points to the API, so MinIO remains private and storage can be changed later without changing client URLs.
@@ -69,6 +70,9 @@ curl -X POST http://localhost:8000/v1/videos \
   -F "duration_seconds=6"
 
 curl http://localhost:8000/v1/videos/VIDEO_JOB_ID \
+  -H "Authorization: Bearer $LTX_API_KEY"
+
+curl 'http://localhost:8000/v1/videos/VIDEO_JOB_ID/logs?lines=100' \
   -H "Authorization: Bearer $LTX_API_KEY"
 
 curl -L http://localhost:8000/v1/videos/VIDEO_JOB_ID/download \
@@ -109,6 +113,8 @@ SSH private-key **paths** and usernames belong in `.env`; private-key contents r
 4. Submit a test request using the commands above and poll its job ID. `GET /v1/videos/{id}` includes a `download_url` when the video is stored.
 
 Compose starts Nginx, the API, PostgreSQL, and MinIO, but it does **not** submit an HPC job until a video is queued. A pending Slurm allocation keeps the request queued; the worker logs the Slurm and tunnel state. The API key is required even on localhost. The configured local port is `API_PORT` (default `8000`). For the `curl` examples, set `LTX_API_KEY` in your shell to the value from `.env`; do not run `.env` as a shell script.
+
+Slurm does not create the job's output log while the allocation is pending. Use the logs endpoint to see its current state and queue reason; `log_available` becomes `true` after Slurm starts writing the configured output file. `docker compose logs -f api` shows the local worker's polling messages separately.
 
 Nginx allows three immediate submissions per client IP and then refills at three per minute. Other requests allow a burst of 30 and refill at ten per second. It also limits concurrent connections and uploads to 21 MB. [`nginx/access.conf`](nginx/access.conf) currently says `allow all` because the published port is localhost-only. For later direct exposure, replace that rule with trusted IP `allow` rules followed by `deny all`, or enforce access through Cloudflare Access. Do not trust arbitrary `X-Forwarded-For` headers as client IPs. Keep the FastAPI key requirement in either case.
 

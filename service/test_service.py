@@ -72,6 +72,10 @@ class IntegrationPiecesTest(unittest.TestCase):
             with self.assertRaises(SSHUnavailable):
                 SSHComfy().on_master("squeue -h -j 147779")
 
+    def test_pending_job_has_no_log_yet(self):
+        with patch.object(SSHComfy, "on_master", return_value=""):
+            self.assertEqual(SSHComfy().log_tail("147779"), (False, ""))
+
 
 if __name__ == "__main__":
     unittest.main()

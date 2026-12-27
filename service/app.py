@@ -16,7 +16,7 @@ import boto3
 import psycopg
 import requests
 from botocore.exceptions import ClientError
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from PIL import Image, UnidentifiedImageError
 from psycopg.rows import dict_row
@@ -458,3 +458,27 @@ def download_video(job_id: str):
         "Content-Disposition": f'attachment; filename="{job_id}{ext}"',
         "Content-Length": str(item["ContentLength"]),
     })
+
+
+@app.get("/v1/videos/{job_id}/logs", dependencies=[Depends(authenticated)])
+def video_logs(job_id: str, lines: int = Query(default=100, ge=1, le=200)):
+    try:
+        UUID(job_id)
+    except ValueError:
+        raise HTTPException(404, "Video job not found")
+    job = get_job(job_id)
+    if not job:
+        raise HTTPException(404, "Video job not found")
+    slurm_id = job["slurm_job_id"]
+    if not slurm_id:
+        return {"slurm_job_id": None, "slurm_state": None, "reason": None,
+                "log_available": False, "log": ""}
+    try:
+        state, reason = SSH.slurm_status(slurm_id)
+        available, log_text = SSH.log_tail(slurm_id, lines)
+    except SSHUnavailable as error:
+        raise HTTPException(503, f"HPC SSH temporarily unavailable: {error}")
+    except RuntimeError as error:
+        raise HTTPException(502, f"Could not read Slurm log: {error}")
+    return {"slurm_job_id": slurm_id, "slurm_state": state, "reason": reason,
+            "log_available": available, "log": log_text}
