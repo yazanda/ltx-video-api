@@ -9,12 +9,39 @@ os.environ.setdefault("MINIO_ROOT_PASSWORD", "test")
 os.environ.setdefault("WORKFLOW_PATH", str(Path(__file__).resolve().parents[1] / "workflow/ltx2_5_i2v.json"))
 
 from PIL import Image
+from fastapi import HTTPException
 
 from service import app as service_app
 from service.core import SSHComfy, SSHUnavailable, build_workflow, parse_comfy_endpoint, parse_job_id, video_from_history
 
 
 class IntegrationPiecesTest(unittest.TestCase):
+    def test_selected_movement_supplies_prompt_seed_and_duration(self):
+        movement = service_app.MOVEMENTS["chair_seated_front_strict_fullmove"]
+        with tempfile.TemporaryDirectory() as directory:
+            image_path = Path(directory) / "first.png"
+            Image.new("RGB", (576, 1024)).save(image_path)
+            workflow = build_workflow(image_path, "first.png", movement["prompt"],
+                                      movement["seed"], movement["duration_seconds"], "job")
+        self.assertEqual(workflow["398:376"]["inputs"]["value"], movement["prompt"])
+        self.assertEqual(workflow["398:339"]["inputs"]["noise_seed"], 761550284307119)
+        self.assertEqual(workflow["398:362"]["inputs"]["value"], 6)
+
+    def test_unknown_movement_rejected_before_upload(self):
+        with self.assertRaises(HTTPException) as error:
+            service_app.create_video(image=Mock(), movement_id="unknown")
+        self.assertEqual(error.exception.status_code, 422)
+
+    def test_healthy_tunnel_keeps_working_when_master_ssh_is_unavailable(self):
+        session = {"host": "192.168.200.5", "port": 49100, "running_at": "set",
+                   "slurm_job_id": "149100", "ready_at": "set"}
+        with patch.object(service_app, "get_session", return_value=session), \
+             patch.object(service_app.SSH, "endpoint", (session["host"], session["port"])), \
+             patch.object(service_app.SSH, "healthy", return_value=True), \
+             patch.object(service_app.SSH, "slurm_active") as slurm_active:
+            self.assertEqual(service_app.ensure_session({}), session)
+            slurm_active.assert_not_called()
+
     def test_log_parsing(self):
         with patch.dict(os.environ, {
             "HPC_JOB_ID_PATTERN": r"Submitted batch job (?P<job_id>\d+)",

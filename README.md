@@ -4,7 +4,7 @@ This standalone project contains a Dockerized API in [`service/`](service/), its
 
 ## Goal
 
-Accept a first-frame image and text prompt through an API, generate a video using the existing ComfyUI workflow on the HPC cluster, and return a job status and a stable video download URL. Requests are asynchronous because GPU allocation and video generation can take time.
+Accept a first-frame image and selected movement ID through an API, generate a video using the existing ComfyUI workflow on the HPC cluster, and return a job status and a stable video download URL. Requests are asynchronous because GPU allocation and video generation can take time.
 
 The service runs on this PC initially, with the API bound to localhost. Public access through your Cloudflare domain is a later deployment step.
 
@@ -13,7 +13,7 @@ The service runs on this PC initially, with the API bound to localhost. Public a
 ```mermaid
 flowchart TD
     Client[API client] -->|HTTP on localhost| Nginx[Nginx access and rate limits]
-    Nginx -->|POST image + prompt| API[FastAPI service]
+    Nginx -->|POST image + movement ID| API[FastAPI service]
     API -->|Save request and status| DB[(PostgreSQL)]
     API -->|202: video job ID| Nginx
     Worker[Background worker in API container] -->|Claim queued job| DB
@@ -56,7 +56,8 @@ All `/v1` endpoints require an API key in `Authorization: Bearer <key>`, includi
 
 | Endpoint | Behavior |
 | --- | --- |
-| `POST /v1/videos` | Multipart JPEG/PNG/WebP `image` (20 MB maximum) and `prompt`, with optional `seed` and `duration_seconds` (1–20, default 6); returns HTTP 202 and a video job ID. The existing LTX 2.5 image-to-video workflow is used. |
+| `GET /v1/movements` | Lists the available movement IDs and names. |
+| `POST /v1/videos` | Multipart JPEG/PNG/WebP `image` (20 MB maximum) and `movement_id` only; returns HTTP 202 and a video job ID. The API selects the saved prompt and seed and uses a 6-second duration. |
 | `GET /v1/videos/{id}` | Returns `queued`, `starting`, `running`, `completed`, or `failed`, plus a download URL when completed or an error when failed. |
 | `GET /v1/videos/{id}/download` | Streams the completed video from MinIO; unavailable until the job is completed. |
 | `GET /v1/videos/{id}/logs?lines=100` | Returns the Slurm state, queue reason, and the last 1–200 log lines. While the job is pending, `log_available` is `false`. |
@@ -67,11 +68,13 @@ The API responds quickly to submission; clients poll the status endpoint. Video 
 Example request and polling flow:
 
 ```bash
+curl http://localhost:8000/v1/movements \
+  -H "Authorization: Bearer $LTX_API_KEY"
+
 curl -X POST http://localhost:8000/v1/videos \
   -H "Authorization: Bearer $LTX_API_KEY" \
   -F "image=@first_frame.png" \
-  -F "prompt=A person stands up slowly from a chair" \
-  -F "duration_seconds=6"
+  -F "movement_id=chair_seated_front_strict_fullmove"
 
 curl http://localhost:8000/v1/videos/VIDEO_JOB_ID \
   -H "Authorization: Bearer $LTX_API_KEY"
@@ -84,10 +87,11 @@ curl -L http://localhost:8000/v1/videos/VIDEO_JOB_ID/download \
   -o generated.mp4
 ```
 
-For a repeatable end-to-end test, run this small `curl` script from the project directory. It reads the API key from `.env`, makes the POST request above, polls until completion, and saves the MP4 in `outputs/` (requires `curl` and `jq`):
+The seven movement IDs come from the selected gallery's `action_name` values. Their prompts and seeds are copied to [`selected_movements.json`](workflow/selected_movements.json), so the API container does not need the gallery directory mounted. To list IDs and run a repeatable end-to-end test from the project directory (requires `curl` and `jq`):
 
 ```bash
-bash scripts/test_api.sh /path/to/first-frame.png "A gentle camera push in" 2
+bash scripts/test_api.sh --list
+bash scripts/test_api.sh /path/to/first-frame.png chair_seated_front_strict_fullmove
 ```
 
 If a test is interrupted, resume it without submitting another job with `bash scripts/test_api.sh --job-id VIDEO_JOB_ID`. Set `LTX_API_URL` if the API is not on `http://127.0.0.1:8000`.
@@ -97,7 +101,7 @@ If a test is interrupted, resume it without submitting another job with `bash sc
 1. The worker connects by SSH to the HPC master and runs the Slurm submission command configured in `.env`. It saves the returned Slurm job ID.
 2. It reads the job's startup log using a configurable path template and extracts the assigned GPU host and ComfyUI port using configurable patterns. This is necessary because the real submission command and complete startup log are not available in this repository.
 3. It maintains a local SSH forward through the configured forwarding host to that GPU host and port, then checks ComfyUI health. SSH usernames, hosts, key paths, and the local tunnel port come from `.env`.
-4. For each video, it uploads the image to ComfyUI, copies [`ltx2_5_i2v.json`](workflow/ltx2_5_i2v.json), changes only the request-specific image, prompt, seed, duration, aspect ratio, and output prefix, then submits it to ComfyUI.
+4. For each video, it uploads the image to ComfyUI, copies [`ltx2_5_i2v.json`](workflow/ltx2_5_i2v.json), applies the selected movement's prompt, seed, and 6-second duration plus the request image, aspect ratio, and output prefix, then submits it to ComfyUI.
 5. It tracks the ComfyUI prompt ID, retrieves the saved video, copies it to MinIO, and marks the API job completed.
 6. After a backend restart, the worker checks the saved Slurm session and reconnects if ComfyUI is still healthy. If an allocation ends mid-generation and the result is not already stored, it starts a new allocation and retries that video **once**; a second interruption marks it failed. A Slurm job that fails before ComfyUI becomes ready fails the video request immediately and reports the end of its log. Other queued requests remain queued. A video left only on an expired GPU node cannot be recovered by this service.
 
@@ -137,3 +141,5 @@ When the local service works end to end, put HTTPS in front of the API using you
 ## Current local validation
 
 On 28 December 2026, the end-to-end test completed in automatic mode. The API accepted an image and prompt, submitted Slurm job `149100`, opened its own SSH tunnel to ComfyUI, generated a 2.04-second video, stored it in MinIO, and downloaded the 1,381,246-byte MP4 to `outputs/0493e760-a9fb-4d0b-b1ad-4ce23482cc4c.mp4`. The earlier manually managed tunnel was not used. The simplified `scripts/test_api.sh` then submitted another request through the same allocation and downloaded a second 2.04-second video to `outputs/536bed5d-891c-4e92-a287-2782359bd431.mp4`.
+
+After switching to movement IDs, the API listed all seven selected movements and rejected an unknown ID and a client-supplied prompt override with HTTP 422. A request with `chair_seated_front_strict_fullmove` stored the gallery's exact prompt and seed `761550284307119`, reused Slurm job `149100`, and downloaded a 6.04-second MP4 to `outputs/f6a19326-cc08-4552-920d-d408594a28b7.mp4`. The local UI's movement catalog, job status, download, and form proxy were also checked.

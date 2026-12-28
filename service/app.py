@@ -8,15 +8,15 @@ from tempfile import NamedTemporaryFile
 from threading import Event, Thread
 from uuid import UUID, uuid4
 import hmac
+import json
 import logging
-import os
 import time
 
 import boto3
 import psycopg
 import requests
 from botocore.exceptions import ClientError
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from PIL import Image, UnidentifiedImageError
 from psycopg.rows import dict_row
@@ -35,6 +35,9 @@ S3 = boto3.client(
     aws_secret_access_key=setting("MINIO_ROOT_PASSWORD"),
     region_name="us-east-1",
 )
+MOVEMENTS = {item["id"]: item for item in json.loads(
+    (Path(__file__).resolve().parents[1] / "workflow/selected_movements.json").read_text()
+)}
 
 
 class Pending(Exception):
@@ -59,6 +62,7 @@ def initialize() -> None:
                         created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                         updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                         status TEXT NOT NULL,
+                        movement_id TEXT,
                         prompt TEXT NOT NULL,
                         seed BIGINT NOT NULL,
                         duration_seconds INTEGER NOT NULL,
@@ -84,6 +88,7 @@ def initialize() -> None:
                 """)
                 connection.execute("ALTER TABLE hpc_session ADD COLUMN IF NOT EXISTS running_at TIMESTAMPTZ")
                 connection.execute("ALTER TABLE hpc_session ADD COLUMN IF NOT EXISTS ready_at TIMESTAMPTZ")
+                connection.execute("ALTER TABLE video_jobs ADD COLUMN IF NOT EXISTS movement_id TEXT")
             try:
                 S3.head_bucket(Bucket=BUCKET)
             except ClientError as error:
@@ -205,6 +210,12 @@ def ensure_session(job: dict) -> dict:
         with db() as connection:
             connection.execute("UPDATE hpc_session SET running_at = now() WHERE id = 1")
         session = get_session()
+    if SSH.endpoint == (session["host"], session["port"]) and SSH.healthy():
+        if not session["ready_at"]:
+            with db() as connection:
+                connection.execute("UPDATE hpc_session SET ready_at = now() WHERE id = 1")
+            session = get_session()
+        return session
     if not SSH.slurm_active(session["slurm_job_id"]):
         ended_session(job, session)
     SSH.start_tunnel(session["host"], session["port"])
@@ -369,17 +380,23 @@ def health():
     return {"status": "ok"}
 
 
-@app.post("/v1/videos", status_code=202, dependencies=[Depends(authenticated)])
-def create_video(image: UploadFile = File(...), prompt: str = Form(...),
-                 seed: int | None = Form(default=None), duration_seconds: int = Form(default=6)):
-    if not prompt.strip() or len(prompt) > 10000:
-        raise HTTPException(422, "Prompt must contain 1 to 10000 characters")
-    if seed is None:
-        seed = int.from_bytes(os.urandom(6), "big")
-    if not 0 <= seed < 2**63:
-        raise HTTPException(422, "Seed must be between 0 and 2^63-1")
-    if not 1 <= duration_seconds <= 20:
-        raise HTTPException(422, "Duration must be between 1 and 20 seconds")
+@app.get("/v1/movements", dependencies=[Depends(authenticated)])
+def list_movements():
+    return [{"id": item["id"], "name": item["name"]} for item in MOVEMENTS.values()]
+
+
+async def only_video_fields(request: Request):
+    extra = set(await request.form()) - {"image", "movement_id"}
+    if extra:
+        raise HTTPException(422, f"Unexpected fields: {', '.join(sorted(extra))}")
+
+
+@app.post("/v1/videos", status_code=202,
+          dependencies=[Depends(authenticated), Depends(only_video_fields)])
+def create_video(image: UploadFile = File(...), movement_id: str = Form(...)):
+    movement = MOVEMENTS.get(movement_id)
+    if not movement:
+        raise HTTPException(422, "Unknown movement_id; see GET /v1/movements")
 
     maximum = int(setting("MAX_IMAGE_BYTES", "20971520"))
     body = BytesIO()
@@ -407,13 +424,15 @@ def create_video(image: UploadFile = File(...), prompt: str = Form(...),
         S3.upload_fileobj(body, BUCKET, key, ExtraArgs={"ContentType": content_type})
         with db() as connection:
             connection.execute("""
-                INSERT INTO video_jobs (id, status, prompt, seed, duration_seconds, input_key)
-                VALUES (%s::uuid, 'queued', %s, %s, %s, %s)
-            """, (job_id, prompt.strip(), seed, duration_seconds, key))
+                INSERT INTO video_jobs (id, status, movement_id, prompt, seed, duration_seconds, input_key)
+                VALUES (%s::uuid, 'queued', %s, %s, %s, %s, %s)
+            """, (job_id, movement_id, movement["prompt"], movement["seed"],
+                  movement["duration_seconds"], key))
     except Exception:
         S3.delete_object(Bucket=BUCKET, Key=key)
         raise
-    return {"id": job_id, "status": "queued", "status_url": f"/v1/videos/{job_id}"}
+    return {"id": job_id, "movement_id": movement_id, "status": "queued",
+            "status_url": f"/v1/videos/{job_id}"}
 
 
 @app.get("/v1/videos/{job_id}", dependencies=[Depends(authenticated)])
@@ -425,7 +444,7 @@ def video_status(job_id: str):
     job = get_job(job_id)
     if not job:
         raise HTTPException(404, "Video job not found")
-    result = {"id": str(job["id"]), "status": job["status"],
+    result = {"id": str(job["id"]), "movement_id": job["movement_id"], "status": job["status"],
               "created_at": job["created_at"], "updated_at": job["updated_at"],
               "retry_count": job["retry_count"]}
     if job["status"] == "completed":
