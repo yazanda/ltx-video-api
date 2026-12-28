@@ -84,6 +84,15 @@ curl -L http://localhost:8000/v1/videos/VIDEO_JOB_ID/download \
   -o generated.mp4
 ```
 
+For a repeatable end-to-end test, run the standard-library script from the project directory. It reads the API key from `.env`, submits the first frame and prompt, polls until completion, and saves the MP4 in `outputs/`:
+
+```bash
+python3 scripts/test_api.py --image /path/to/first-frame.png \
+  --prompt "A gentle camera push in" --duration 2
+```
+
+If a test is interrupted, resume it without submitting another job with `python3 scripts/test_api.py --job-id VIDEO_JOB_ID`. Use `--help` for API URL, key, polling, timeout, seed, and output-directory options. The script only requires Python 3 and the API stack; it does not need Docker or third-party Python packages on the client machine.
+
 ## HPC and ComfyUI lifecycle
 
 1. The worker connects by SSH to the HPC master and runs the Slurm submission command configured in `.env`. It saves the returned Slurm job ID.
@@ -128,6 +137,4 @@ When the local service works end to end, put HTTPS in front of the API using you
 
 ## Current local validation
 
-On 26 December 2026, the source stack started all four containers. Nginx returned HTTP 200 for `/healthz`, rejected an unauthenticated status request with 401, and returned 429 when its request limit was exceeded. An authenticated image submission returned 202 and persisted a job in PostgreSQL. MinIO accepted the uploaded input image.
-
-The local `.env` uses the Slurm command and log path found from an earlier `comfy-ltx-latest` job. It temporarily uses the reachable HPC master as the SSH forwarding host because `192.168.200.35` timed out from both the PC and the container. A live request submitted Slurm jobs 143750 and 143751, but both failed during ComfyUI startup with `ImportError: libtorch_cpu.so: failed to map segment from shared object`. The video could not be generated; this is the current blocker for an end-to-end download test. The API now reports a startup failure directly instead of retrying it as an expired session.
+On 28 December 2026, `scripts/test_api.py` completed a fresh end-to-end test in automatic mode. The API accepted an image and prompt, submitted Slurm job `149100`, opened its own SSH tunnel to ComfyUI, generated a 2.04-second video, stored it in MinIO, and downloaded the 1,381,246-byte MP4 to `outputs/0493e760-a9fb-4d0b-b1ad-4ce23482cc4c.mp4`. The earlier manually managed tunnel was not used. The API authenticated status and download requests successfully.

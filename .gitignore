@@ -6,3 +6,4 @@
 ltx-batch-generator/**
 docs/**
 outputs/
+local_ui/
