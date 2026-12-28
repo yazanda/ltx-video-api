@@ -84,14 +84,13 @@ curl -L http://localhost:8000/v1/videos/VIDEO_JOB_ID/download \
   -o generated.mp4
 ```
 
-For a repeatable end-to-end test, run the standard-library script from the project directory. It reads the API key from `.env`, submits the first frame and prompt, polls until completion, and saves the MP4 in `outputs/`:
+For a repeatable end-to-end test, run this small `curl` script from the project directory. It reads the API key from `.env`, makes the POST request above, polls until completion, and saves the MP4 in `outputs/` (requires `curl` and `jq`):
 
 ```bash
-python3 scripts/test_api.py --image /path/to/first-frame.png \
-  --prompt "A gentle camera push in" --duration 2
+bash scripts/test_api.sh /path/to/first-frame.png "A gentle camera push in" 2
 ```
 
-If a test is interrupted, resume it without submitting another job with `python3 scripts/test_api.py --job-id VIDEO_JOB_ID`. Use `--help` for API URL, key, polling, timeout, seed, and output-directory options. The script only requires Python 3 and the API stack; it does not need Docker or third-party Python packages on the client machine.
+If a test is interrupted, resume it without submitting another job with `bash scripts/test_api.sh --job-id VIDEO_JOB_ID`. Set `LTX_API_URL` if the API is not on `http://127.0.0.1:8000`.
 
 ## HPC and ComfyUI lifecycle
 
@@ -137,4 +136,4 @@ When the local service works end to end, put HTTPS in front of the API using you
 
 ## Current local validation
 
-On 28 December 2026, `scripts/test_api.py` completed a fresh end-to-end test in automatic mode. The API accepted an image and prompt, submitted Slurm job `149100`, opened its own SSH tunnel to ComfyUI, generated a 2.04-second video, stored it in MinIO, and downloaded the 1,381,246-byte MP4 to `outputs/0493e760-a9fb-4d0b-b1ad-4ce23482cc4c.mp4`. The earlier manually managed tunnel was not used. The API authenticated status and download requests successfully.
+On 28 December 2026, the end-to-end test completed in automatic mode. The API accepted an image and prompt, submitted Slurm job `149100`, opened its own SSH tunnel to ComfyUI, generated a 2.04-second video, stored it in MinIO, and downloaded the 1,381,246-byte MP4 to `outputs/0493e760-a9fb-4d0b-b1ad-4ce23482cc4c.mp4`. The earlier manually managed tunnel was not used. The simplified `scripts/test_api.sh` then submitted another request through the same allocation and downloaded a second 2.04-second video to `outputs/536bed5d-891c-4e92-a287-2782359bd431.mp4`.
