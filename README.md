@@ -87,14 +87,14 @@ curl -L http://localhost:8000/v1/videos/VIDEO_JOB_ID/download \
   -o generated.mp4
 ```
 
-The seven movement IDs come from the selected gallery's `action_name` values. Their prompts and seeds are copied to [`selected_movements.json`](workflow/selected_movements.json), so the API container does not need the gallery directory mounted. To list IDs and run a repeatable end-to-end test from the project directory (requires `curl` and `jq`):
+The seven movement IDs come from the selected gallery's `action_name` values. Their prompts and seeds are copied to [`selected_movements.json`](workflow/selected_movements.json), so the API container does not need the gallery directory mounted. To list IDs and run a repeatable end-to-end test from the project directory (Python 3, no extra packages):
 
 ```bash
-bash scripts/test_api.sh --list
-bash scripts/test_api.sh /path/to/first-frame.png chair_seated_front_strict_fullmove
+python3 scripts/test_api.py --list
+python3 scripts/test_api.py /path/to/first-frame.png chair_seated_front_strict_fullmove
 ```
 
-If a test is interrupted, resume it without submitting another job with `bash scripts/test_api.sh --job-id VIDEO_JOB_ID`. Set `LTX_API_URL` if the API is not on `http://127.0.0.1:8000`.
+If a test is interrupted, resume it without submitting another job with `python3 scripts/test_api.py --job-id VIDEO_JOB_ID`. Set `LTX_API_URL` if the API is not on `http://127.0.0.1:8000`.
 
 ## HPC and ComfyUI lifecycle
 
@@ -140,6 +140,8 @@ When the local service works end to end, put HTTPS in front of the API using you
 
 ## Current local validation
 
-On 28 December 2026, the end-to-end test completed in automatic mode. The API accepted an image and prompt, submitted Slurm job `149100`, opened its own SSH tunnel to ComfyUI, generated a 2.04-second video, stored it in MinIO, and downloaded the 1,381,246-byte MP4 to `outputs/0493e760-a9fb-4d0b-b1ad-4ce23482cc4c.mp4`. The earlier manually managed tunnel was not used. The simplified `scripts/test_api.sh` then submitted another request through the same allocation and downloaded a second 2.04-second video to `outputs/536bed5d-891c-4e92-a287-2782359bd431.mp4`.
+On 28 December 2026, the end-to-end test completed in automatic mode. The API accepted an image and prompt, submitted Slurm job `149100`, opened its own SSH tunnel to ComfyUI, generated a 2.04-second video, stored it in MinIO, and downloaded the 1,381,246-byte MP4 to `outputs/0493e760-a9fb-4d0b-b1ad-4ce23482cc4c.mp4`. The earlier manually managed tunnel was not used. A second request through the same allocation downloaded another 2.04-second video to `outputs/536bed5d-891c-4e92-a287-2782359bd431.mp4`.
 
 After switching to movement IDs, the API listed all seven selected movements and rejected an unknown ID and a client-supplied prompt override with HTTP 422. A request with `chair_seated_front_strict_fullmove` stored the gallery's exact prompt and seed `761550284307119`, reused Slurm job `149100`, and downloaded a 6.04-second MP4 to `outputs/f6a19326-cc08-4552-920d-d408594a28b7.mp4`. The local UI's movement catalog, job status, download, and form proxy were also checked.
+
+The Python test script was also run from submission through download with the same movement ID. It saved a 6.04-second MP4 to `outputs/2ad9734e-11c7-4ebd-98a1-09bc5f57f0ba.mp4`.
