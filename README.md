@@ -87,14 +87,13 @@ curl -L http://localhost:8000/v1/videos/VIDEO_JOB_ID/download \
   -o generated.mp4
 ```
 
-The seven movement IDs come from the selected gallery's `action_name` values. Their prompts and seeds are copied to [`selected_movements.json`](workflow/selected_movements.json), so the API container does not need the gallery directory mounted. To list IDs and run a repeatable end-to-end test from the project directory (Python 3, no extra packages):
+The seven movement IDs come from the selected gallery's `action_name` values. Their prompts and seeds are copied to [`selected_movements.json`](workflow/selected_movements.json), so the API container does not need the gallery directory mounted. The Python script sends **one POST request** and prints the API's job ID; it does not wait for generation or download a video:
 
 ```bash
-python3 scripts/test_api.py --list
 python3 scripts/test_api.py /path/to/first-frame.png chair_seated_front_strict_fullmove
 ```
 
-If a test is interrupted, resume it without submitting another job with `python3 scripts/test_api.py --job-id VIDEO_JOB_ID`. Set `LTX_API_URL` if the API is not on `http://127.0.0.1:8000`.
+Use `GET /v1/movements` to list IDs. Use the returned job ID with the status and download endpoints shown above. Set `LTX_API_URL` if the API is not on `http://127.0.0.1:8000`.
 
 ## HPC and ComfyUI lifecycle
 
@@ -144,4 +143,4 @@ On 28 December 2026, the end-to-end test completed in automatic mode. The API ac
 
 After switching to movement IDs, the API listed all seven selected movements and rejected an unknown ID and a client-supplied prompt override with HTTP 422. A request with `chair_seated_front_strict_fullmove` stored the gallery's exact prompt and seed `761550284307119`, reused Slurm job `149100`, and downloaded a 6.04-second MP4 to `outputs/f6a19326-cc08-4552-920d-d408594a28b7.mp4`. The local UI's movement catalog, job status, download, and form proxy were also checked.
 
-The Python test script was also run from submission through download with the same movement ID. It saved a 6.04-second MP4 to `outputs/2ad9734e-11c7-4ebd-98a1-09bc5f57f0ba.mp4`.
+An earlier end-to-end test of the Python client saved a 6.04-second MP4 to `outputs/2ad9734e-11c7-4ebd-98a1-09bc5f57f0ba.mp4`.
